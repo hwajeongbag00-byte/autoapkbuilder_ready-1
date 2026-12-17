@@ -1,0 +1,758 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AutoApkBuilder — AI ZIP → APK 자동 빌더</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>tailwind.config = { darkMode: 'class' };</script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+</head>
+<body class="bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 min-h-screen">
+  <header class="sticky top-0 z-30 border-b border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-950/90 backdrop-blur-md">
+    <div class="max-w-5xl mx-auto px-4 h-14 flex items-center justify-between gap-4">
+      <span class="text-base font-bold tracking-tight">AutoApkBuilder</span>
+      <button onclick="toggleTheme()" class="min-h-[40px] px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs font-semibold">
+        <span id="themeBtnText">다크 모드</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="max-w-5xl mx-auto px-4 py-6 space-y-5 pb-14">
+    <section class="space-y-1">
+      <h1 class="text-2xl font-bold tracking-tight">AI ZIP → APK 자동 빌더</h1>
+      <p class="text-xs text-slate-500 dark:text-slate-400">ZIP 구조 분석, CI 워크플로우 자동 주입, Termux 영문 명령어 생성을 한 번에 처리합니다.</p>
+    </section>
+
+    <section class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 space-y-3">
+      <div class="flex items-baseline justify-between">
+        <h2 class="text-sm font-bold">01. Termux 환경 준비 및 GitHub 인증</h2>
+        <span class="text-xs text-slate-500 dark:text-slate-400">최초 1회</span>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <button onclick="copyCmd('storage')" class="min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold flex items-center justify-between">
+          <span>1) 저장소 권한 허용 (termux-setup-storage)</span>
+          <span class="text-emerald-600 dark:text-emerald-400">복사</span>
+        </button>
+        <button onclick="copyCmd('install')" class="min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold flex items-center justify-between">
+          <span>2) 필수 도구 설치 (git, gh, unzip, jq)</span>
+          <span class="text-emerald-600 dark:text-emerald-400">복사</span>
+        </button>
+        <button onclick="copyCmd('login')" class="min-h-[44px] px-3.5 py-2.5 bg-slate-900 dark:bg-white text-white dark:text-slate-950 rounded-xl text-xs font-bold flex items-center justify-between">
+          <span>3) GitHub 로그인 &amp; Git 자격증명 연동</span>
+          <span>복사</span>
+        </button>
+        <button onclick="copyCmd('status')" class="min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold flex items-center justify-between">
+          <span>4) 로그인 및 저장소 경로 점검</span>
+          <span class="text-emerald-600 dark:text-emerald-400">복사</span>
+        </button>
+      </div>
+    </section>
+
+    <section class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 space-y-3">
+      <div class="flex items-baseline justify-between">
+        <h2 class="text-sm font-bold">02. 프로젝트 ZIP 선택 및 설정</h2>
+        <span id="fileCountBadge" class="text-xs text-slate-500 dark:text-slate-400">대기 중</span>
+      </div>
+      <input type="file" id="zipInput" accept=".zip,application/zip,application/x-zip-compressed" onchange="handleFile(event)" class="hidden" />
+      <button onclick="document.getElementById('zipInput').click()" class="w-full min-h-[96px] px-4 py-4 border-2 border-dashed border-slate-300 dark:border-slate-700 rounded-xl text-sm font-semibold text-slate-700 dark:text-slate-200">
+        <span id="zipBtnLabel">터치하여 프로젝트 .zip 선택</span>
+      </button>
+
+      <div id="infoBox" class="hidden text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-3 space-y-1.5">
+        <div class="flex justify-between"><span>프로젝트 유형:</span><span id="kindOut" class="font-semibold"></span></div>
+        <div class="flex justify-between"><span>감지 루트 경로:</span><span id="rootOut" class="font-mono font-semibold text-emerald-600 dark:text-emerald-400"></span></div>
+        <div class="flex justify-between"><span>Gradle Wrapper:</span><span id="wrapOut" class="font-semibold"></span></div>
+        <div class="flex justify-between"><span>정리된 파일 수:</span><span id="countOut" class="font-mono font-semibold"></span></div>
+      </div>
+
+      <div class="space-y-2 pt-1">
+        <div class="flex gap-2">
+          <input id="repoInput" type="text" placeholder="저장소 이름 (수정 가능)" class="flex-1 min-w-0 min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm font-mono" oninput="renderPreview()" />
+          <button onclick="freshRepoName()" class="min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-semibold shrink-0">새 이름</button>
+        </div>
+        <p class="text-[11px] text-slate-500 dark:text-slate-400">저장소 이름은 자유롭게 수정할 수 있습니다. 새 앱을 만들 때는 새 이름을 입력하면 새 저장소가 생성되고, 같은 이름을 유지하면 기존 저장소를 업데이트합니다.</p>
+        <div class="grid grid-cols-2 gap-2.5">
+          <select id="visSelect" class="min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-semibold" onchange="renderPreview()">
+            <option value="private">Private (비공개)</option>
+            <option value="public">Public (공개)</option>
+          </select>
+          <select id="jdkSelect" class="min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-semibold">
+            <option value="17">JDK 17 (표준)</option>
+            <option value="21">JDK 21 (최신)</option>
+          </select>
+        </div>
+
+        <input type="file" id="customPhotoInput" accept="image/*,.png,.jpg,.jpeg,.webp,.gif,.bmp" onchange="handleCustomPhoto(event)" class="hidden" />
+        <div class="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+          <div class="flex items-center gap-3 min-w-0 flex-1">
+            <img id="iconPreviewImg" alt="앱 아이콘 사진" class="hidden w-14 h-14 rounded-2xl border border-slate-200 dark:border-slate-700 shrink-0 object-cover" />
+            <div class="min-w-0">
+              <div id="photoTitleText" class="text-xs font-bold">앱 아이콘 사진 선택 (선택)</div>
+              <div id="photoSubText" class="text-[11px] text-slate-500 dark:text-slate-400 truncate">사진 미선택 시 프로젝트 기존 아이콘을 유지합니다.</div>
+            </div>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button type="button" onclick="document.getElementById('customPhotoInput').click()" class="min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold">내 폰 사진 선택</button>
+            <button type="button" id="clearPhotoBtn" onclick="clearCustomPhoto()" class="hidden min-h-[38px] px-2.5 py-1.5 rounded-lg border border-red-300 text-red-600 text-xs font-semibold">해제</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 space-y-3">
+      <h2 class="text-sm font-bold">03. 패치 ZIP 저장 및 Termux 실행</h2>
+      <button id="dlBtn" onclick="downloadZip()" disabled class="w-full min-h-[48px] px-4 py-3 bg-emerald-600 disabled:bg-slate-200 dark:disabled:bg-slate-800 disabled:text-slate-400 text-white rounded-xl text-sm font-bold">
+        ① CI 설정 주입된 ZIP 폰에 저장
+      </button>
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+        <button onclick="copyCmd('all')" class="min-h-[44px] px-3 py-2.5 bg-slate-900 dark:bg-white text-white dark:text-slate-950 rounded-xl text-xs font-bold">전체 한 번에 실행 (복사)</button>
+        <button onclick="copyCmd('push')" class="min-h-[44px] px-3 py-2.5 bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 rounded-xl text-xs font-bold">② 저장소 생성 · 푸시</button>
+        <button onclick="copyCmd('watch')" class="min-h-[44px] px-3 py-2.5 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 rounded-xl text-xs font-bold">③ 빌드 대기 · 폰 저장</button>
+      </div>
+      <pre id="preview" class="text-[11px] font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-3 whitespace-pre-wrap break-all select-all max-h-44 overflow-y-auto"></pre>
+    </section>
+
+    <section class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 space-y-3">
+      <h2 class="text-sm font-bold">04. 빌드 완료된 APK 내 폰에 직접 다운로드</h2>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <input id="ghOwner" type="text" placeholder="GitHub 아이디" class="min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-mono" />
+        <input id="ghToken" type="password" placeholder="GitHub 토큰 (비공개·직접 추출용, 선택)" class="min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-mono" />
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <button onclick="checkBuildStatus()" class="min-h-[44px] px-3 py-2.5 bg-slate-100 dark:bg-slate-800 rounded-xl text-xs font-bold">빌드 상태 확인</button>
+        <button id="apkDlBtn" onclick="downloadBuiltApk()" disabled class="min-h-[44px] px-3 py-2.5 bg-emerald-600 disabled:bg-slate-200 dark:disabled:bg-slate-800 disabled:text-slate-400 text-white rounded-xl text-xs font-bold">APK 폰에 저장 (.apk)</button>
+      </div>
+      <div id="buildStatusText" class="text-xs text-slate-600 dark:text-slate-300"></div>
+    </section>
+
+    <pre id="log" class="text-xs font-mono bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 whitespace-pre-wrap">준비 완료.</pre>
+  </main>
+
+  <script>
+    let parsedZip = null;
+    let rootPrefix = '';
+    let detectedResRoot = null;
+    let detectedKind = 'android-gradle';
+    let detectedGradleVersion = '8.7';
+    let hasAndroidDirInProject = true;
+    let uploadedApkBaseName = null;
+    const JUNK = new Set(['__MACOSX', '.git', 'node_modules', '.gradle', '.idea']);
+    let customPhotoImg = null;
+    let customPhotoDataUrl = null;
+    const ADAPTIVE_XML = '<?xml version="1.0" encoding="utf-8"?>\n<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n    <background android:drawable="@drawable/ic_launcher_background" />\n    <foreground android:drawable="@drawable/ic_launcher_foreground" />\n</adaptive-icon>\n';
+
+    function freshRepoName() {
+      const d = new Date();
+      const pad = n => String(n).padStart(2, '0');
+      document.getElementById('repoInput').value = 'ai-app-' + pad(d.getMonth() + 1) + pad(d.getDate()) + '-' + pad(d.getHours()) + pad(d.getMinutes());
+      renderPreview();
+    }
+
+    function drawMiniRoundedPath(ctx, x, y, w, h, radius) {
+      const r = Math.max(0, Math.min(radius, w / 2, h / 2));
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.lineTo(x + w - r, y);
+      ctx.arcTo(x + w, y, x + w, y + r, r);
+      ctx.lineTo(x + w, y + h - r);
+      ctx.arcTo(x + w, y + h, x + w - r, y + h, r);
+      ctx.lineTo(x + r, y + h);
+      ctx.arcTo(x, y + h, x, y + h - r, r);
+      ctx.lineTo(x, y + r);
+      ctx.arcTo(x, y, x + r, y, r);
+      ctx.closePath();
+    }
+
+    function clearCustomPhoto() {
+      customPhotoImg = null;
+      customPhotoDataUrl = null;
+      const imgEl = document.getElementById('iconPreviewImg');
+      imgEl.classList.add('hidden');
+      imgEl.removeAttribute('src');
+      document.getElementById('clearPhotoBtn').classList.add('hidden');
+      document.getElementById('photoTitleText').textContent = '앱 아이콘 사진 선택 (선택)';
+      document.getElementById('photoSubText').textContent = '사진 미선택 시 프로젝트 기존 아이콘을 유지합니다.';
+    }
+
+    function handleCustomPhoto(e) {
+      const f = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (!f) return;
+      if (f.type && !f.type.startsWith('image/')) {
+        document.getElementById('photoSubText').textContent = '이미지 파일(JPG, PNG, WebP)만 선택할 수 있습니다.';
+        document.getElementById('log').textContent = '이미지 파일(JPG, PNG, WebP)만 선택할 수 있습니다.';
+        return;
+      }
+      function showImgErr(msg) {
+        document.getElementById('photoSubText').textContent = msg;
+        document.getElementById('log').textContent = msg;
+      }
+      function processLoadedImg(im, cleanupUrl) {
+        const c = document.createElement('canvas');
+        c.width = 512; c.height = 512;
+        const ctx = c.getContext('2d');
+        const sw = im.naturalWidth || im.width;
+        const sh = im.naturalHeight || im.height;
+        if (!sw || !sh) {
+          if (cleanupUrl) URL.revokeObjectURL(cleanupUrl);
+          showImgErr('이미지 크기를 읽을 수 없습니다.');
+          return;
+        }
+        const m = Math.min(sw, sh);
+        const sx = (sw - m) / 2;
+        const sy = (sh - m) / 2;
+        ctx.drawImage(im, sx, sy, m, m, 0, 0, 512, 512);
+        if (cleanupUrl) URL.revokeObjectURL(cleanupUrl);
+        customPhotoDataUrl = c.toDataURL('image/png');
+        const sq = new Image();
+        sq.onload = function() {
+          customPhotoImg = sq;
+          const imgEl = document.getElementById('iconPreviewImg');
+          imgEl.src = customPhotoDataUrl;
+          imgEl.classList.remove('hidden');
+          document.getElementById('clearPhotoBtn').classList.remove('hidden');
+          document.getElementById('photoTitleText').textContent = '내 폰 사진 적용됨: ' + f.name;
+          document.getElementById('photoSubText').textContent = '512×512 정사각 크롭 · Android 아이콘 14종 적용됨';
+          document.getElementById('log').textContent = '앱 아이콘 사진 선택됨: ' + f.name;
+        };
+        sq.src = customPhotoDataUrl;
+      }
+      const fr = new FileReader();
+      fr.onload = function() {
+        const im = new Image();
+        im.onload = function() { processLoadedImg(im, null); };
+        im.onerror = function() {
+          const u = URL.createObjectURL(f);
+          const im2 = new Image();
+          im2.onload = function() { processLoadedImg(im2, u); };
+          im2.onerror = function() { URL.revokeObjectURL(u); showImgErr('이미지를 읽을 수 없습니다. (JPG/PNG/WebP 권장)'); };
+          im2.src = u;
+        };
+        im.src = String(fr.result || '');
+      };
+      fr.onerror = function() {
+        const u = URL.createObjectURL(f);
+        const im2 = new Image();
+        im2.onload = function() { processLoadedImg(im2, u); };
+        im2.onerror = function() { URL.revokeObjectURL(u); showImgErr('이미지를 읽을 수 없습니다. (JPG/PNG/WebP 권장)'); };
+        im2.src = u;
+      };
+      fr.readAsDataURL(f);
+    }
+
+    function drawPhotoMaskCanvas(size, shape) {
+      const c = document.createElement('canvas');
+      c.width = size; c.height = size;
+      const ctx = c.getContext('2d');
+      if (!ctx || !customPhotoImg) return c;
+      ctx.imageSmoothingEnabled = true;
+      if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'high';
+      ctx.save();
+      if (shape === 'circle') {
+        ctx.beginPath(); ctx.arc(size/2, size/2, size*0.46, 0, Math.PI*2); ctx.closePath(); ctx.clip();
+        ctx.drawImage(customPhotoImg, 0, 0, size, size);
+      } else if (shape === 'squircle') {
+        drawMiniRoundedPath(ctx, size*0.04, size*0.04, size*0.92, size*0.92, size*0.24); ctx.clip();
+        ctx.drawImage(customPhotoImg, 0, 0, size, size);
+      } else if (shape === 'adaptive-bg') {
+        ctx.fillStyle = '#0F172A';
+        ctx.fillRect(0, 0, size, size);
+        if ('filter' in ctx) ctx.filter = 'blur(18px) brightness(0.75)';
+        ctx.drawImage(customPhotoImg, -36, -36, size + 72, size + 72);
+      } else if (shape === 'adaptive-fg') {
+        const pad = 52;
+        const inner = size - pad * 2;
+        drawMiniRoundedPath(ctx, pad, pad, inner, inner, 64);
+        ctx.clip();
+        ctx.drawImage(customPhotoImg, pad, pad, inner, inner);
+      } else {
+        ctx.drawImage(customPhotoImg, 0, 0, size, size);
+      }
+      ctx.restore();
+      return c;
+    }
+
+    function toggleTheme() {
+      document.documentElement.classList.toggle('dark');
+      const isDark = document.documentElement.classList.contains('dark');
+      localStorage.setItem('autoapk_theme', isDark ? 'dark' : 'light');
+      document.getElementById('themeBtnText').textContent = isDark ? '라이트 모드' : '다크 모드';
+    }
+
+    (function init() {
+      if (localStorage.getItem('autoapk_theme') === 'dark') {
+        document.documentElement.classList.add('dark');
+        document.getElementById('themeBtnText').textContent = '라이트 모드';
+      }
+      document.getElementById('ghOwner').value = localStorage.getItem('autoapk_gh_owner') || '';
+      document.getElementById('ghToken').value = localStorage.getItem('autoapk_gh_token') || '';
+      freshRepoName();
+    })();
+
+    function cleanRepo() {
+      const v = (document.getElementById('repoInput').value || '').trim().toLowerCase().replace(/[^a-z0-9-_]+/g, '-').replace(/-{2,}/g, '-').replace(/^[-_]+|[-_]+$/g, '');
+      return (v && /^[a-z0-9]/.test(v)) ? v : 'ai-android-app';
+    }
+
+    function cleanApkBase(raw, fallback) {
+      const s = String(raw || '').trim().replace(/(_ready)?\.(zip|apk)$/i, '').replace(/[\\/:*?"<>|\x00-\x1f$`']/g, '_').replace(/\s+/g, ' ').trim().replace(/^\.+|\.+$/g, '');
+      return (s || fallback || 'ai-android-app').slice(0, 80);
+    }
+
+    function getTargetApkFile() {
+      return (uploadedApkBaseName || cleanRepo()) + '.apk';
+    }
+
+    function toAsciiBashApkAssign(apkName) {
+      if (/^[A-Za-z0-9._-]+$/.test(apkName)) return 'A="' + apkName + '"';
+      const bytes = new TextEncoder().encode(apkName);
+      let hex = '';
+      for (let i = 0; i < bytes.length; i++) {
+        const b = bytes[i];
+        hex += (b >= 0x21 && b <= 0x7e && b !== 0x22 && b !== 0x24 && b !== 0x25 && b !== 0x27 && b !== 0x5c && b !== 0x60)
+          ? String.fromCharCode(b)
+          : ('\\x' + b.toString(16).padStart(2, '0'));
+      }
+      return 'A=$(printf "%b" "' + hex + '")';
+    }
+
+    function getCommands() {
+      const repo = cleanRepo();
+      const apkAssign = toAsciiBashApkAssign(getTargetApkFile());
+      const visFlag = document.getElementById('visSelect').value === 'public' ? '--public' : '--private';
+      const pushBody = [
+        'DOK=0;for d in ~/storage/downloads ~/storage/shared/Download /sdcard/Download /storage/emulated/0/Download;do [ -r "$d" ]&&DOK=1;done;[ "$DOK" = "1" ]||{ echo "ERR:Storage permission needed. Run step 1: termux-setup-storage";exit 1;}',
+        'shopt -s nocaseglob 2>/dev/null||true',
+        'Z=$(ls -t ~/storage/downloads/${R}_ready*.zip ~/storage/downloads/*/${R}_ready*.zip ~/storage/shared/Download/${R}_ready*.zip ~/storage/shared/Download/*/${R}_ready*.zip /sdcard/Download/${R}_ready*.zip /sdcard/Download/*/${R}_ready*.zip /storage/emulated/0/Download/${R}_ready*.zip 2>/dev/null|head -n1)',
+        '[ -f "$Z" ]||Z=$(ls -t ~/storage/downloads/*_ready*.zip ~/storage/downloads/*/*_ready*.zip ~/storage/shared/Download/*_ready*.zip /sdcard/Download/*_ready*.zip /sdcard/Download/*/*_ready*.zip /storage/emulated/0/Download/*_ready*.zip 2>/dev/null|while IFS= read -r f;do [ -n "$(find "$f" -mmin -120 2>/dev/null)" ]&&{ echo "$f";break;};done)',
+        '[ -f "$Z" ]||{ echo "ERR:no ${R}_ready.zip in Download. Tap [1] save ZIP in app first!";echo "ZIPs in Download:";ls -lt ~/storage/downloads/*.zip /sdcard/Download/*.zip 2>/dev/null|head -n 5;exit 1;}',
+        'echo "[1/4] Unzip $Z"',
+        'rm -rf ~/b&&mkdir ~/b&&unzip -oq "$Z" -d ~/b&&cd ~/b||exit 1',
+        'rm -f local.properties;chmod +x gradlew 2>/dev/null||true',
+        'U="";for k in 1 2 3;do U=$(gh api user -q .login 2>/dev/null)&&[ -n "$U" ]&&break;sleep 2;done;[ -n "$U" ]||{ echo "ERR:run gh auth login";exit 1;}',
+        'gh auth setup-git',
+        'echo "[2/4] Push $U/$R"',
+        'git init -b main >/dev/null 2>&1||{ git init&&git branch -M main;}',
+        'git config user.name A;git config user.email a@b',
+        'git add -A;git add -f .github/workflows/android_build.yml 2>/dev/null||true',
+        'git commit --allow-empty -m ci >/dev/null',
+        'git remote remove origin 2>/dev/null||true',
+        'POK=0;for k in 1 2 3;do if gh repo view "$U/$R" >/dev/null 2>&1;then git remote remove origin 2>/dev/null||true;git remote add origin "https://github.com/$U/$R.git"&&git push -u origin main --force&&POK=1&&break;else gh repo create "$R" ' + visFlag + ' --source=. --remote=origin --push&&POK=1&&break;fi;echo "Push retry $k/3...";sleep 3;done;[ "$POK" = "1" ]||exit 1'
+      ].join(';');
+      const watchBody = [
+        'U="";for k in 1 2 3;do U=$(gh api user -q .login 2>/dev/null)&&[ -n "$U" ]&&break;sleep 2;done;[ -n "$U" ]||{ echo "ERR:run gh auth login";exit 1;}',
+        'S=$(git -C ~/b rev-parse HEAD 2>/dev/null);ID=""',
+        'echo "[3/4] Wait CI ($U/$R)..."',
+        'if [ -n "$S" ];then for i in $(seq 1 20);do ID=$(gh api "repos/$U/$R/actions/runs?head_sha=$S&per_page=1" -q ".workflow_runs[0].id" 2>/dev/null);[ -n "$ID" ]&&[ "$ID" != "null" ]&&break;sleep 4;done;fi',
+        '[ -n "$ID" ]&&[ "$ID" != "null" ]||ID=$(gh api "repos/$U/$R/actions/runs?per_page=1" -q ".workflow_runs[0].id" 2>/dev/null)',
+        '[ -n "$ID" ]&&[ "$ID" != "null" ]||{ echo "ERR:no Actions run in $U/$R";exit 1;}',
+        'echo "Run:$ID"',
+        'while :;do ST=$(gh api "repos/$U/$R/actions/runs/$ID" -q ".status" 2>/dev/null);CL=$(gh api "repos/$U/$R/actions/runs/$ID" -q ".conclusion" 2>/dev/null);echo "Build:$ST $CL";[ "$ST" = "completed" ]&&break;sleep 6;done',
+        '[ "$CL" = "success" ]||{ gh run view "$ID" -R "$U/$R" --log-failed;exit 1;}',
+        'echo "[4/4] Save APK (auto-retry + IPv4)..."',
+        'TK=$(gh auth token 2>/dev/null);OK=0',
+        'for t in 1 2 3 4 5;do rm -rf ~/b/out ~/b/art.zip&&mkdir -p ~/b/out;if gh run download "$ID" -R "$U/$R" -D ~/b/out 2>/dev/null;then OK=1;break;fi;echo "TLS/net retry via IPv4 curl ($t/5)...";AURL=$(curl -4 -fsSL --connect-timeout 20 --retry 3 -H "Authorization: Bearer $TK" "https://api.github.com/repos/$U/$R/actions/runs/$ID/artifacts" 2>/dev/null|jq -r ".artifacts[0].archive_download_url // empty" 2>/dev/null);if [ -n "$AURL" ]&&curl -4 -fL --connect-timeout 25 --retry 5 --retry-delay 3 -H "Authorization: Bearer $TK" -o ~/b/art.zip "$AURL"&&unzip -oq ~/b/art.zip -d ~/b/out;then OK=1;break;fi;if gh release download latest -R "$U/$R" -D ~/b/out -p "*.apk" 2>/dev/null;then OK=1;break;fi;RURL=$(curl -4 -fsSL --connect-timeout 20 --retry 3 -H "Authorization: Bearer $TK" "https://api.github.com/repos/$U/$R/releases/tags/latest" 2>/dev/null|jq -r ".assets[0].url // empty" 2>/dev/null);if [ -n "$RURL" ]&&curl -4 -fL --connect-timeout 25 --retry 5 --retry-delay 3 -H "Authorization: Bearer $TK" -H "Accept: application/octet-stream" -o ~/b/out/${R}.apk "$RURL";then OK=1;break;fi;echo "Retry $t/5 in 5s...";sleep 5;done',
+        '[ "$OK" = "1" ]||{ echo "ERR:download failed after 5 retries";exit 1;}',
+        'if [ -w ~/storage/downloads ];then B=~/storage/downloads;elif [ -w /sdcard/Download ];then B=/sdcard/Download;else B=~;fi',
+        'D="$B/$R";mkdir -p "$D"&&AF=$(find ~/b/out -name "*.apk"|sort|head -n1);[ -f "$AF" ]&&cp -f "$AF" "$D/$A"&&cp -f "$AF" "$B/$A"',
+        'ls -lh "$B/$A" "$D/$A"&&echo "SAVED:$B/$A"||{ echo "ERR:no APK in $D";exit 1;}'
+      ].join(';');
+      return {
+        storage: 'termux-setup-storage',
+        install: 'pkg update -y && DEBIAN_FRONTEND=noninteractive pkg upgrade -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" && pkg install -y git gh unzip jq curl && echo "INSTALL_DONE"',
+        login: 'gh auth login -h github.com -p https -w && gh auth setup-git && gh auth status',
+        status: 'gh auth status && gh auth setup-git && ls -ld ~/storage/downloads /sdcard/Download 2>/dev/null || echo "RUN_termux-setup-storage"',
+        push: "bash -c 'R=\"" + repo + "\";" + pushBody + ";echo PUSH_OK'",
+        watch: "bash -c 'R=\"" + repo + "\";" + apkAssign + ";" + watchBody + "'",
+        all: "bash -c 'R=\"" + repo + "\";" + apkAssign + ";" + pushBody + ";" + watchBody + "'"
+      };
+    }
+
+    function renderPreview() {
+      document.getElementById('preview').textContent = getCommands().all;
+    }
+
+    async function copyText(str, msg) {
+      if (window.AndroidBridge && typeof window.AndroidBridge.copyText === 'function') {
+        window.AndroidBridge.copyText(str);
+        document.getElementById('log').textContent = msg;
+        return;
+      }
+      try {
+        if (navigator.clipboard && window.isSecureContext) {
+          await navigator.clipboard.writeText(str);
+        } else {
+          const ta = document.createElement('textarea');
+          ta.value = str;
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+        }
+        document.getElementById('log').textContent = msg;
+      } catch (e) {
+        document.getElementById('log').textContent = '복사 실패: 위 명령어를 길게 눌러 직접 복사하세요.';
+      }
+    }
+
+    function copyCmd(key) {
+      const cmds = getCommands();
+      copyText(cmds[key], '명령어가 클립보드에 복사되었습니다. Termux에 붙여넣고 실행하세요.');
+    }
+
+    function saveBlobFile(blob, filename) {
+      if (window.AndroidBridge && typeof window.AndroidBridge.saveBase64File === 'function') {
+        const reader = new FileReader();
+        reader.onloadend = function() {
+          const res = String(reader.result || '');
+          const base64 = res.indexOf(',') >= 0 ? res.split(',')[1] : res;
+          window.AndroidBridge.saveBase64File(filename, blob.type || 'application/octet-stream', base64);
+        };
+        reader.readAsDataURL(blob);
+        return;
+      }
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    }
+
+    async function handleFile(e) {
+      const file = e.target.files[0];
+      e.target.value = '';
+      if (!file) return;
+      document.getElementById('zipBtnLabel').textContent = file.name;
+      try {
+        parsedZip = await JSZip.loadAsync(file);
+      } catch (err) {
+        document.getElementById('log').textContent = 'ZIP 파일을 읽을 수 없습니다: ' + (err.message || err);
+        return;
+      }
+
+      const rawBase = file.name.replace(/(_ready)?\.zip$/i, '');
+      uploadedApkBaseName = cleanApkBase(rawBase, 'ai-android-app');
+      if (/[a-zA-Z0-9]/.test(rawBase)) {
+        const sanitized = rawBase.trim().toLowerCase().replace(/[^a-z0-9-_]+/g, '-').replace(/-{2,}/g, '-').replace(/^[-_]+|[-_]+$/g, '');
+        if (sanitized && /^[a-z0-9]/.test(sanitized)) {
+          document.getElementById('repoInput').value = sanitized.slice(0, 80);
+        }
+      }
+
+      const keys = Object.keys(parsedZip.files).filter(k => !parsedZip.files[k].dir).map(k => k.replace(/\\/g, '/').replace(/^\/+/, ''));
+      const clean = keys.filter(k => !k.split('/').some(s => JUNK.has(s)) && !k.endsWith('/local.properties') && k !== 'local.properties');
+
+      const byLen = arr => arr.sort((a, b) => a.split('/').length - b.split('/').length);
+      const flutter = byLen(clean.filter(k => k.split('/').pop() === 'pubspec.yaml'));
+      const cap = byLen(clean.filter(k => /^capacitor\.config\.(ts|js|json)$/i.test(k.split('/').pop() || '')));
+      const gradlePrimary = byLen(clean.filter(k => ['settings.gradle', 'settings.gradle.kts', 'gradlew'].includes(k.split('/').pop() || '')));
+      const gradleFallback = byLen(clean.filter(k => ['build.gradle', 'build.gradle.kts'].includes(k.split('/').pop() || '')));
+
+      if (flutter.length) {
+        detectedKind = 'flutter';
+        rootPrefix = flutter[0].substring(0, flutter[0].lastIndexOf('/') + 1);
+        hasAndroidDirInProject = clean.some(k => k.startsWith(rootPrefix + 'android/'));
+      } else if (cap.length) {
+        detectedKind = 'capacitor';
+        rootPrefix = cap[0].substring(0, cap[0].lastIndexOf('/') + 1);
+        hasAndroidDirInProject = clean.some(k => k.startsWith(rootPrefix + 'android/'));
+      } else if (gradlePrimary.length) {
+        detectedKind = 'android-gradle';
+        rootPrefix = gradlePrimary[0].substring(0, gradlePrimary[0].lastIndexOf('/') + 1);
+        hasAndroidDirInProject = true;
+      } else if (gradleFallback.length) {
+        detectedKind = 'android-gradle';
+        const parts = gradleFallback[0].split('/');
+        rootPrefix = (parts.length >= 2 && parts[parts.length - 2] === 'app')
+          ? parts.slice(0, -2).join('/') + (parts.length > 2 ? '/' : '')
+          : gradleFallback[0].substring(0, gradleFallback[0].lastIndexOf('/') + 1);
+        hasAndroidDirInProject = true;
+      } else {
+        detectedKind = 'android-gradle';
+        rootPrefix = '';
+        hasAndroidDirInProject = true;
+      }
+
+      const hasGw = clean.includes(rootPrefix + 'gradlew') || clean.includes(rootPrefix + 'android/gradlew');
+      const hasJar = clean.includes(rootPrefix + 'gradle/wrapper/gradle-wrapper.jar') || clean.includes(rootPrefix + 'android/gradle/wrapper/gradle-wrapper.jar');
+      const scoped = clean.filter(k => k.startsWith(rootPrefix)).map(k => k.substring(rootPrefix.length));
+      const mList = scoped.filter(p => p.endsWith('AndroidManifest.xml') && !p.includes('/build/') && !p.includes('/androidTest/') && !p.includes('/debug/') && !p.includes('/test/')).sort((a, b) => {
+        const am = a.includes('src/main/') ? 0 : 1, bm = b.includes('src/main/') ? 0 : 1;
+        if (am !== bm) return am - bm;
+        const aa = (a.startsWith('app/') || a.startsWith('android/app/')) ? 0 : 1, ba = (b.startsWith('app/') || b.startsWith('android/app/')) ? 0 : 1;
+        if (aa !== ba) return aa - ba;
+        return a.split('/').length - b.split('/').length;
+      });
+      detectedResRoot = mList.length ? (mList[0].slice(0, -'AndroidManifest.xml'.length) + 'res/') : (scoped.some(p => p.startsWith('app/')) ? 'app/src/main/res/' : (hasAndroidDirInProject && (detectedKind === 'flutter' || detectedKind === 'capacitor') ? 'android/app/src/main/res/' : null));
+
+      let recJdk = '17';
+      let recGradle = '';
+      const rawEntryMap = {};
+      Object.keys(parsedZip.files).forEach(k => {
+        if (!parsedZip.files[k].dir) {
+          const n = k.replace(/\\/g, '/').replace(/^\/+/, '');
+          if (n.startsWith(rootPrefix)) rawEntryMap[n.substring(rootPrefix.length)] = parsedZip.files[k];
+        }
+      });
+      for (const wp of ['gradle/wrapper/gradle-wrapper.properties', 'android/gradle/wrapper/gradle-wrapper.properties']) {
+        if (rawEntryMap[wp]) {
+          try {
+            const wt = await rawEntryMap[wp].async('string');
+            const wm = wt.match(/gradle-([0-9]+\.[0-9]+(?:\.[0-9]+)?)-(?:bin|all)\.zip/i);
+            if (wm && wm[1]) { recGradle = wm[1]; break; }
+          } catch (e) {}
+        }
+      }
+      if (rawEntryMap['package.json']) {
+        try {
+          const pt = await rawEntryMap['package.json'].async('string');
+          if (/@capacitor\/(?:core|android|cli)["']?\s*:\s*["']\^?(?:7|8)\./.test(pt)) {
+            recJdk = '21';
+            if (!recGradle) recGradle = '8.11.1';
+          }
+        } catch (e) {}
+      }
+      for (const gp of ['build.gradle', 'build.gradle.kts', 'app/build.gradle', 'app/build.gradle.kts', 'gradle/libs.versions.toml']) {
+        if (rawEntryMap[gp]) {
+          try {
+            const gt = await rawEntryMap[gp].async('string');
+            if (/JavaVersion\.VERSION_21|jvmToolchain\(\s*21\s*\)|jvmTarget\s*=\s*["']21["']|languageVersion\.set\(JavaLanguageVersion\.of\(\s*21\s*\)\)|compileSdk\s*(?:=|\s)\s*(?:35|36)\b|com\.android\.application["']?\s*(?:version|:)\s*["']9\.|agp\s*=\s*["']9\./.test(gt)) {
+              recJdk = '21';
+            }
+            if (!recGradle) {
+              if (/com\.android\.application["']?\s*(?:version|:)\s*["'](?:8\.9|8\.10|8\.11|8\.12|8\.13|9\.)|agp\s*=\s*["'](?:8\.9|8\.10|8\.11|8\.12|8\.13|9\.)/.test(gt)) recGradle = '8.11.1';
+              else if (/com\.android\.application["']?\s*(?:version|:)\s*["'](?:8\.7|8\.8)|agp\s*=\s*["'](?:8\.7|8\.8)/.test(gt)) recGradle = '8.9';
+            }
+          } catch (e) {}
+        }
+      }
+      detectedGradleVersion = recGradle || '8.7';
+      document.getElementById('jdkSelect').value = recJdk;
+
+      document.getElementById('infoBox').classList.remove('hidden');
+      document.getElementById('kindOut').textContent = detectedKind;
+      document.getElementById('rootOut').textContent = rootPrefix || '/';
+      document.getElementById('wrapOut').textContent = (hasGw ? 'gradlew 있음' : 'gradlew 없음') + ' / ' + (hasJar ? 'wrapper.jar 있음' : 'wrapper.jar 없음 (Gradle ' + detectedGradleVersion + ' 대체)');
+      document.getElementById('countOut').textContent = clean.length + '개';
+      document.getElementById('fileCountBadge').textContent = clean.length + '개 파일';
+      document.getElementById('dlBtn').disabled = false;
+      renderPreview();
+      document.getElementById('log').textContent = 'ZIP 분석 완료: ' + file.name + ' (JDK ' + recJdk + ' · Gradle ' + detectedGradleVersion + ' · APK: ' + getTargetApkFile() + ')';
+    }
+
+    async function canvasPngU8(c) {
+      return new Promise(res => c.toBlob(b => b.arrayBuffer().then(a => res(new Uint8Array(a))), 'image/png'));
+    }
+
+    function patchManifestText(xml) {
+      const parts = xml.split(/(<!--[\s\S]*?-->)/g);
+      let patchedApp = false;
+      for (let i = 0; i < parts.length; i++) {
+        if (parts[i].startsWith('<!--')) continue;
+        if (!patchedApp && /<application\b([^>]*?)(\/?)>/.test(parts[i])) {
+          parts[i] = parts[i].replace(/<application\b([^>]*?)(\/?)>/, (_, attrs, sc) => {
+            let a = attrs;
+            a = /\bandroid:icon\s*=\s*(?:"[^"]*"|'[^']*')/.test(a) ? a.replace(/\bandroid:icon\s*=\s*(?:"[^"]*"|'[^']*')/, 'android:icon="@mipmap/ic_launcher"') : (a + ' android:icon="@mipmap/ic_launcher"');
+            a = /\bandroid:roundIcon\s*=\s*(?:"[^"]*"|'[^']*')/.test(a) ? a.replace(/\bandroid:roundIcon\s*=\s*(?:"[^"]*"|'[^']*')/, 'android:roundIcon="@mipmap/ic_launcher_round"') : (a + ' android:roundIcon="@mipmap/ic_launcher_round"');
+            return '<application' + a + sc + '>';
+          });
+          patchedApp = true;
+        }
+        parts[i] = parts[i].replace(/<activity\b([^>]*?)(\/?)>/g, (full, attrs, sc) => {
+          if (!/\bandroid:(?:icon|roundIcon)\s*=/.test(attrs)) return full;
+          let a = attrs;
+          if (/\bandroid:icon\s*=\s*(?:"[^"]*"|'[^']*')/.test(a)) a = a.replace(/\bandroid:icon\s*=\s*(?:"[^"]*"|'[^']*')/, 'android:icon="@mipmap/ic_launcher"');
+          if (/\bandroid:roundIcon\s*=\s*(?:"[^"]*"|'[^']*')/.test(a)) a = a.replace(/\bandroid:roundIcon\s*=\s*(?:"[^"]*"|'[^']*')/, 'android:roundIcon="@mipmap/ic_launcher_round"');
+          return '<activity' + a + sc + '>';
+        });
+      }
+      return parts.join('');
+    }
+
+    async function downloadZip() {
+      if (!parsedZip) return;
+      const repo = cleanRepo();
+      const jdk = document.getElementById('jdkSelect').value;
+      const hasPhoto = Boolean(customPhotoImg);
+      const effRes = detectedResRoot || (hasPhoto && (detectedKind === 'capacitor' || detectedKind === 'flutter') ? '_custom_icon_res/' : '');
+      const useIcon = Boolean(hasPhoto && effRes);
+      const targetMf = (useIcon && detectedResRoot && detectedResRoot.endsWith('res/')) ? (detectedResRoot.slice(0, -4) + 'AndroidManifest.xml') : null;
+      const outZip = new JSZip();
+      const isOldIcon = function(sub) {
+        return /^(mipmap(?:-[^/]+)?\/ic_launcher(_round|_background|_foreground|_monochrome)?|drawable[^/]*\/ic_launcher(_round|_background|_foreground|_monochrome)?)\.(png|webp|jpg|jpeg|xml)$/i.test(sub);
+      };
+      for (const k of Object.keys(parsedZip.files)) {
+        const entry = parsedZip.files[k];
+        if (entry.dir) continue;
+        const norm = k.replace(/\\/g, '/').replace(/^\/+/, '');
+        if (norm.split('/').some(s => JUNK.has(s))) continue;
+        if (norm.endsWith('/local.properties') || norm === 'local.properties') continue;
+        if (rootPrefix && !norm.startsWith(rootPrefix)) continue;
+        const rel = norm.substring(rootPrefix.length);
+        if (!rel || rel.startsWith('build/') || rel.startsWith('app/build/') || rel.startsWith('android/build/') || rel.startsWith('android/app/build/') || rel.startsWith('.dart_tool/') || rel.startsWith('_custom_icon_res/') || rel.startsWith('apk-out/') || rel === '.github/workflows/android_build.yml') continue;
+        if (useIcon && detectedResRoot) {
+          if (rel.startsWith(detectedResRoot) && isOldIcon(rel.substring(detectedResRoot.length))) continue;
+          const dbgIdx = rel.indexOf('src/debug/res/');
+          if (dbgIdx >= 0 && isOldIcon(rel.substring(dbgIdx + 14))) continue;
+        }
+        let data = await entry.async('uint8array');
+        const isGw = rel === 'gradlew' || rel === 'android/gradlew';
+        if (isGw) {
+          data = new TextEncoder().encode(new TextDecoder('utf-8').decode(data).replace(/\r\n/g, '\n'));
+        } else if (targetMf && rel === targetMf) {
+          data = new TextEncoder().encode(patchManifestText(new TextDecoder('utf-8').decode(data)));
+        }
+        outZip.file(rel, data, { unixPermissions: isGw ? 0o100755 : undefined });
+      }
+      if (useIcon && effRes) {
+        const dens = [['mipmap-mdpi',48],['mipmap-hdpi',72],['mipmap-xhdpi',96],['mipmap-xxhdpi',144],['mipmap-xxxhdpi',192]];
+        for (const [d, px] of dens) {
+          outZip.file(effRes + d + '/ic_launcher.png', await canvasPngU8(drawPhotoMaskCanvas(px, 'squircle')));
+          outZip.file(effRes + d + '/ic_launcher_round.png', await canvasPngU8(drawPhotoMaskCanvas(px, 'circle')));
+        }
+        outZip.file(effRes + 'drawable-nodpi/ic_launcher_background.png', await canvasPngU8(drawPhotoMaskCanvas(432, 'adaptive-bg')));
+        outZip.file(effRes + 'drawable-nodpi/ic_launcher_foreground.png', await canvasPngU8(drawPhotoMaskCanvas(432, 'adaptive-fg')));
+        outZip.file(effRes + 'mipmap-anydpi-v26/ic_launcher.xml', ADAPTIVE_XML);
+        outZip.file(effRes + 'mipmap-anydpi-v26/ic_launcher_round.xml', ADAPTIVE_XML);
+      }
+      const map = {
+        'android-gradle:17': "name: Android Auto Build\n\non:\n  push:\n    branches: [ \"main\" ]\n  workflow_dispatch:\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    permissions:\n      contents: write\n    steps:\n      - name: Checkout repository\n        uses: actions/checkout@v4\n\n      - name: Set up JDK 17\n        uses: actions/setup-java@v4\n        with:\n          java-version: '17'\n          distribution: 'temurin'\n\n      - name: Setup Gradle (fallback if wrapper incomplete)\n        uses: gradle/actions/setup-gradle@v4\n        with:\n          gradle-version: 'AUTOAPK_GRADLE_PLACEHOLDER'\n\n      - name: Accept Android SDK Licenses\n        run: |\n          SDKM=$(find \"${ANDROID_HOME:-$ANDROID_SDK_ROOT}\" -name sdkmanager -type f 2>/dev/null | head -n 1)\n          [ -n \"$SDKM\" ] && yes | \"$SDKM\" --licenses >/dev/null 2>&1 || true\n\n      - name: Build Debug APK\n        run: |\n          rm -f local.properties\n          if [ -f \"./gradlew\" ] && [ -s \"./gradle/wrapper/gradle-wrapper.jar\" ] && [ -f \"./gradle/wrapper/gradle-wrapper.properties\" ]; then\n            sed -i 's/\\r$//' gradlew\n            chmod +x gradlew\n            ./gradlew assembleDebug --no-daemon --stacktrace\n          else\n            echo \"Gradle wrapper incomplete or missing; using preinstalled Gradle.\"\n            gradle assembleDebug --no-daemon --stacktrace\n          fi\n\n      - name: Prepare Named APK\n        run: |\n          mkdir -p ./apk-out\n          APK_FILE=$(find . -type f \\( -path \"*/build/outputs/apk/debug/*.apk\" -o -path \"*/build/outputs/apk/*/*.apk\" -o -path \"*/build/outputs/apk/*.apk\" \\) ! -name \"*-androidTest.apk\" ! -name \"*-unsigned.apk\" | sort | head -n 1)\n          if [ -z \"$APK_FILE\" ]; then echo \"::error::APK file not found after build\"; exit 1; fi\n          cp -f \"$APK_FILE\" \"./apk-out/AUTOAPK_NAME_PLACEHOLDER.apk\" && cp -f \"$APK_FILE\" \"./AUTOAPK_NAME_PLACEHOLDER.apk\"\n\n      - name: Upload APK Artifact\n        uses: actions/upload-artifact@v4\n        with:\n          name: app-debug-apk\n          if-no-files-found: error\n          path: ./apk-out/*.apk\n\n      - name: Publish APK to GitHub Release\n        if: success()\n        env:\n          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n        run: |\n          if [ -f \"./AUTOAPK_NAME_PLACEHOLDER.apk\" ]; then\n            if gh release view latest >/dev/null 2>&1; then\n              gh release upload latest \"./AUTOAPK_NAME_PLACEHOLDER.apk\" --clobber || true\n            else\n              gh release create latest \"./AUTOAPK_NAME_PLACEHOLDER.apk\" --title \"Latest Debug APK\" --notes \"Built automatically by AutoApkBuilder\" || true\n            fi\n          fi\n",
+        'android-gradle:21': "name: Android Auto Build\n\non:\n  push:\n    branches: [ \"main\" ]\n  workflow_dispatch:\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    permissions:\n      contents: write\n    steps:\n      - name: Checkout repository\n        uses: actions/checkout@v4\n\n      - name: Set up JDK 21\n        uses: actions/setup-java@v4\n        with:\n          java-version: '21'\n          distribution: 'temurin'\n\n      - name: Setup Gradle (fallback if wrapper incomplete)\n        uses: gradle/actions/setup-gradle@v4\n        with:\n          gradle-version: 'AUTOAPK_GRADLE_PLACEHOLDER'\n\n      - name: Accept Android SDK Licenses\n        run: |\n          SDKM=$(find \"${ANDROID_HOME:-$ANDROID_SDK_ROOT}\" -name sdkmanager -type f 2>/dev/null | head -n 1)\n          [ -n \"$SDKM\" ] && yes | \"$SDKM\" --licenses >/dev/null 2>&1 || true\n\n      - name: Build Debug APK\n        run: |\n          rm -f local.properties\n          if [ -f \"./gradlew\" ] && [ -s \"./gradle/wrapper/gradle-wrapper.jar\" ] && [ -f \"./gradle/wrapper/gradle-wrapper.properties\" ]; then\n            sed -i 's/\\r$//' gradlew\n            chmod +x gradlew\n            ./gradlew assembleDebug --no-daemon --stacktrace\n          else\n            echo \"Gradle wrapper incomplete or missing; using preinstalled Gradle.\"\n            gradle assembleDebug --no-daemon --stacktrace\n          fi\n\n      - name: Prepare Named APK\n        run: |\n          mkdir -p ./apk-out\n          APK_FILE=$(find . -type f \\( -path \"*/build/outputs/apk/debug/*.apk\" -o -path \"*/build/outputs/apk/*/*.apk\" -o -path \"*/build/outputs/apk/*.apk\" \\) ! -name \"*-androidTest.apk\" ! -name \"*-unsigned.apk\" | sort | head -n 1)\n          if [ -z \"$APK_FILE\" ]; then echo \"::error::APK file not found after build\"; exit 1; fi\n          cp -f \"$APK_FILE\" \"./apk-out/AUTOAPK_NAME_PLACEHOLDER.apk\" && cp -f \"$APK_FILE\" \"./AUTOAPK_NAME_PLACEHOLDER.apk\"\n\n      - name: Upload APK Artifact\n        uses: actions/upload-artifact@v4\n        with:\n          name: app-debug-apk\n          if-no-files-found: error\n          path: ./apk-out/*.apk\n\n      - name: Publish APK to GitHub Release\n        if: success()\n        env:\n          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n        run: |\n          if [ -f \"./AUTOAPK_NAME_PLACEHOLDER.apk\" ]; then\n            if gh release view latest >/dev/null 2>&1; then\n              gh release upload latest \"./AUTOAPK_NAME_PLACEHOLDER.apk\" --clobber || true\n            else\n              gh release create latest \"./AUTOAPK_NAME_PLACEHOLDER.apk\" --title \"Latest Debug APK\" --notes \"Built automatically by AutoApkBuilder\" || true\n            fi\n          fi\n",
+        'flutter-yes:17': "name: Android Auto Build\n\non:\n  push:\n    branches: [ \"main\" ]\n  workflow_dispatch:\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    permissions:\n      contents: write\n    steps:\n      - name: Checkout repository\n        uses: actions/checkout@v4\n\n      - name: Set up JDK 17\n        uses: actions/setup-java@v4\n        with:\n          java-version: '17'\n          distribution: 'temurin'\n\n      - name: Set up Flutter\n        uses: subosito/flutter-action@v2\n        with:\n          channel: 'stable'\n          cache: true\n\n      - name: Accept Android SDK Licenses\n        run: |\n          SDKM=$(find \"${ANDROID_HOME:-$ANDROID_SDK_ROOT}\" -name sdkmanager -type f 2>/dev/null | head -n 1)\n          [ -n \"$SDKM\" ] && yes | \"$SDKM\" --licenses >/dev/null 2>&1 || true\n\n      - name: Clean stale local.properties\n        run: rm -f local.properties android/local.properties\n\n      - name: Build Flutter Debug APK\n        run: |\n          if [ -d \"_custom_icon_res\" ] && [ -d \"android/app/src/main/res\" ]; then\n            rm -f android/app/src/main/res/mipmap*/ic_launcher* android/app/src/main/res/drawable*/ic_launcher* android/app/src/debug/res/mipmap*/ic_launcher* android/app/src/debug/res/drawable*/ic_launcher* || true\n            cp -rf _custom_icon_res/* android/app/src/main/res/\n          fi\n          flutter pub get\n          flutter build apk --debug\n\n      - name: Prepare Named APK\n        run: |\n          mkdir -p ./apk-out\n          APK_FILE=$(find . -type f \\( -path \"*/build/app/outputs/flutter-apk/*.apk\" -o -path \"*/build/outputs/apk/debug/*.apk\" \\) ! -name \"*-androidTest.apk\" ! -name \"*-unsigned.apk\" | sort | head -n 1)\n          if [ -z \"$APK_FILE\" ]; then echo \"::error::APK file not found after build\"; exit 1; fi\n          cp -f \"$APK_FILE\" \"./apk-out/AUTOAPK_NAME_PLACEHOLDER.apk\" && cp -f \"$APK_FILE\" \"./AUTOAPK_NAME_PLACEHOLDER.apk\"\n\n      - name: Upload APK Artifact\n        uses: actions/upload-artifact@v4\n        with:\n          name: app-debug-apk\n          if-no-files-found: error\n          path: ./apk-out/*.apk\n\n      - name: Publish APK to GitHub Release\n        if: success()\n        env:\n          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n        run: |\n          if [ -f \"./AUTOAPK_NAME_PLACEHOLDER.apk\" ]; then\n            if gh release view latest >/dev/null 2>&1; then\n              gh release upload latest \"./AUTOAPK_NAME_PLACEHOLDER.apk\" --clobber || true\n            else\n              gh release create latest \"./AUTOAPK_NAME_PLACEHOLDER.apk\" --title \"Latest Debug APK\" --notes \"Built automatically by AutoApkBuilder\" || true\n            fi\n          fi\n",
+        'flutter-yes:21': "name: Android Auto Build\n\non:\n  push:\n    branches: [ \"main\" ]\n  workflow_dispatch:\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    permissions:\n      contents: write\n    steps:\n      - name: Checkout repository\n        uses: actions/checkout@v4\n\n      - name: Set up JDK 21\n        uses: actions/setup-java@v4\n        with:\n          java-version: '21'\n          distribution: 'temurin'\n\n      - name: Set up Flutter\n        uses: subosito/flutter-action@v2\n        with:\n          channel: 'stable'\n          cache: true\n\n      - name: Accept Android SDK Licenses\n        run: |\n          SDKM=$(find \"${ANDROID_HOME:-$ANDROID_SDK_ROOT}\" -name sdkmanager -type f 2>/dev/null | head -n 1)\n          [ -n \"$SDKM\" ] && yes | \"$SDKM\" --licenses >/dev/null 2>&1 || true\n\n      - name: Clean stale local.properties\n        run: rm -f local.properties android/local.properties\n\n      - name: Build Flutter Debug APK\n        run: |\n          if [ -d \"_custom_icon_res\" ] && [ -d \"android/app/src/main/res\" ]; then\n            rm -f android/app/src/main/res/mipmap*/ic_launcher* android/app/src/main/res/drawable*/ic_launcher* android/app/src/debug/res/mipmap*/ic_launcher* android/app/src/debug/res/drawable*/ic_launcher* || true\n            cp -rf _custom_icon_res/* android/app/src/main/res/\n          fi\n          flutter pub get\n          flutter build apk --debug\n\n      - name: Prepare Named APK\n        run: |\n          mkdir -p ./apk-out\n          APK_FILE=$(find . -type f \\( -path \"*/build/app/outputs/flutter-apk/*.apk\" -o -path \"*/build/outputs/apk/debug/*.apk\" \\) ! -name \"*-androidTest.apk\" ! -name \"*-unsigned.apk\" | sort | head -n 1)\n          if [ -z \"$APK_FILE\" ]; then echo \"::error::APK file not found after build\"; exit 1; fi\n          cp -f \"$APK_FILE\" \"./apk-out/AUTOAPK_NAME_PLACEHOLDER.apk\" && cp -f \"$APK_FILE\" \"./AUTOAPK_NAME_PLACEHOLDER.apk\"\n\n      - name: Upload APK Artifact\n        uses: actions/upload-artifact@v4\n        with:\n          name: app-debug-apk\n          if-no-files-found: error\n          path: ./apk-out/*.apk\n\n      - name: Publish APK to GitHub Release\n        if: success()\n        env:\n          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n        run: |\n          if [ -f \"./AUTOAPK_NAME_PLACEHOLDER.apk\" ]; then\n            if gh release view latest >/dev/null 2>&1; then\n              gh release upload latest \"./AUTOAPK_NAME_PLACEHOLDER.apk\" --clobber || true\n            else\n              gh release create latest \"./AUTOAPK_NAME_PLACEHOLDER.apk\" --title \"Latest Debug APK\" --notes \"Built automatically by AutoApkBuilder\" || true\n            fi\n          fi\n",
+        'flutter-no:17': "name: Android Auto Build\n\non:\n  push:\n    branches: [ \"main\" ]\n  workflow_dispatch:\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    permissions:\n      contents: write\n    steps:\n      - name: Checkout repository\n        uses: actions/checkout@v4\n\n      - name: Set up JDK 17\n        uses: actions/setup-java@v4\n        with:\n          java-version: '17'\n          distribution: 'temurin'\n\n      - name: Set up Flutter\n        uses: subosito/flutter-action@v2\n        with:\n          channel: 'stable'\n          cache: true\n\n      - name: Accept Android SDK Licenses\n        run: |\n          SDKM=$(find \"${ANDROID_HOME:-$ANDROID_SDK_ROOT}\" -name sdkmanager -type f 2>/dev/null | head -n 1)\n          [ -n \"$SDKM\" ] && yes | \"$SDKM\" --licenses >/dev/null 2>&1 || true\n\n      - name: Clean stale local.properties\n        run: rm -f local.properties android/local.properties\n\n      - name: Build Flutter Debug APK\n        run: |\n          flutter create --platforms=android .\n          if [ -d \"_custom_icon_res\" ] && [ -d \"android/app/src/main/res\" ]; then\n            rm -f android/app/src/main/res/mipmap*/ic_launcher* android/app/src/main/res/drawable*/ic_launcher* android/app/src/debug/res/mipmap*/ic_launcher* android/app/src/debug/res/drawable*/ic_launcher* || true\n            cp -rf _custom_icon_res/* android/app/src/main/res/\n          fi\n          flutter pub get\n          flutter build apk --debug\n\n      - name: Prepare Named APK\n        run: |\n          mkdir -p ./apk-out\n          APK_FILE=$(find . -type f \\( -path \"*/build/app/outputs/flutter-apk/*.apk\" -o -path \"*/build/outputs/apk/debug/*.apk\" \\) ! -name \"*-androidTest.apk\" ! -name \"*-unsigned.apk\" | sort | head -n 1)\n          if [ -z \"$APK_FILE\" ]; then echo \"::error::APK file not found after build\"; exit 1; fi\n          cp -f \"$APK_FILE\" \"./apk-out/AUTOAPK_NAME_PLACEHOLDER.apk\" && cp -f \"$APK_FILE\" \"./AUTOAPK_NAME_PLACEHOLDER.apk\"\n\n      - name: Upload APK Artifact\n        uses: actions/upload-artifact@v4\n        with:\n          name: app-debug-apk\n          if-no-files-found: error\n          path: ./apk-out/*.apk\n\n      - name: Publish APK to GitHub Release\n        if: success()\n        env:\n          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n        run: |\n          if [ -f \"./AUTOAPK_NAME_PLACEHOLDER.apk\" ]; then\n            if gh release view latest >/dev/null 2>&1; then\n              gh release upload latest \"./AUTOAPK_NAME_PLACEHOLDER.apk\" --clobber || true\n            else\n              gh release create latest \"./AUTOAPK_NAME_PLACEHOLDER.apk\" --title \"Latest Debug APK\" --notes \"Built automatically by AutoApkBuilder\" || true\n            fi\n          fi\n",
+        'flutter-no:21': "name: Android Auto Build\n\non:\n  push:\n    branches: [ \"main\" ]\n  workflow_dispatch:\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    permissions:\n      contents: write\n    steps:\n      - name: Checkout repository\n        uses: actions/checkout@v4\n\n      - name: Set up JDK 21\n        uses: actions/setup-java@v4\n        with:\n          java-version: '21'\n          distribution: 'temurin'\n\n      - name: Set up Flutter\n        uses: subosito/flutter-action@v2\n        with:\n          channel: 'stable'\n          cache: true\n\n      - name: Accept Android SDK Licenses\n        run: |\n          SDKM=$(find \"${ANDROID_HOME:-$ANDROID_SDK_ROOT}\" -name sdkmanager -type f 2>/dev/null | head -n 1)\n          [ -n \"$SDKM\" ] && yes | \"$SDKM\" --licenses >/dev/null 2>&1 || true\n\n      - name: Clean stale local.properties\n        run: rm -f local.properties android/local.properties\n\n      - name: Build Flutter Debug APK\n        run: |\n          flutter create --platforms=android .\n          if [ -d \"_custom_icon_res\" ] && [ -d \"android/app/src/main/res\" ]; then\n            rm -f android/app/src/main/res/mipmap*/ic_launcher* android/app/src/main/res/drawable*/ic_launcher* android/app/src/debug/res/mipmap*/ic_launcher* android/app/src/debug/res/drawable*/ic_launcher* || true\n            cp -rf _custom_icon_res/* android/app/src/main/res/\n          fi\n          flutter pub get\n          flutter build apk --debug\n\n      - name: Prepare Named APK\n        run: |\n          mkdir -p ./apk-out\n          APK_FILE=$(find . -type f \\( -path \"*/build/app/outputs/flutter-apk/*.apk\" -o -path \"*/build/outputs/apk/debug/*.apk\" \\) ! -name \"*-androidTest.apk\" ! -name \"*-unsigned.apk\" | sort | head -n 1)\n          if [ -z \"$APK_FILE\" ]; then echo \"::error::APK file not found after build\"; exit 1; fi\n          cp -f \"$APK_FILE\" \"./apk-out/AUTOAPK_NAME_PLACEHOLDER.apk\" && cp -f \"$APK_FILE\" \"./AUTOAPK_NAME_PLACEHOLDER.apk\"\n\n      - name: Upload APK Artifact\n        uses: actions/upload-artifact@v4\n        with:\n          name: app-debug-apk\n          if-no-files-found: error\n          path: ./apk-out/*.apk\n\n      - name: Publish APK to GitHub Release\n        if: success()\n        env:\n          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n        run: |\n          if [ -f \"./AUTOAPK_NAME_PLACEHOLDER.apk\" ]; then\n            if gh release view latest >/dev/null 2>&1; then\n              gh release upload latest \"./AUTOAPK_NAME_PLACEHOLDER.apk\" --clobber || true\n            else\n              gh release create latest \"./AUTOAPK_NAME_PLACEHOLDER.apk\" --title \"Latest Debug APK\" --notes \"Built automatically by AutoApkBuilder\" || true\n            fi\n          fi\n",
+        'capacitor-yes:17': "name: Android Auto Build\n\non:\n  push:\n    branches: [ \"main\" ]\n  workflow_dispatch:\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    permissions:\n      contents: write\n    steps:\n      - name: Checkout repository\n        uses: actions/checkout@v4\n\n      - name: Set up Node.js 20\n        uses: actions/setup-node@v4\n        with:\n          node-version: '20'\n\n      - name: Set up JDK 17\n        uses: actions/setup-java@v4\n        with:\n          java-version: '17'\n          distribution: 'temurin'\n\n      - name: Setup Gradle\n        uses: gradle/actions/setup-gradle@v4\n        with:\n          gradle-version: 'AUTOAPK_GRADLE_PLACEHOLDER'\n\n      - name: Accept Android SDK Licenses\n        run: |\n          SDKM=$(find \"${ANDROID_HOME:-$ANDROID_SDK_ROOT}\" -name sdkmanager -type f 2>/dev/null | head -n 1)\n          [ -n \"$SDKM\" ] && yes | \"$SDKM\" --licenses >/dev/null 2>&1 || true\n\n      - name: Install dependencies & sync Capacitor\n        run: |\n          npm install --legacy-peer-deps || npm install\n          if node -e \"const p=require('./package.json');process.exit(p.scripts&&p.scripts.build?0:1)\"; then npm run build; fi\n          npx cap sync android\n          if [ -d \"_custom_icon_res\" ] && [ -d \"android/app/src/main/res\" ]; then\n            rm -f android/app/src/main/res/mipmap*/ic_launcher* android/app/src/main/res/drawable*/ic_launcher* android/app/src/debug/res/mipmap*/ic_launcher* android/app/src/debug/res/drawable*/ic_launcher* || true\n            cp -rf _custom_icon_res/* android/app/src/main/res/\n          fi\n\n      - name: Build Android Debug APK\n        working-directory: android\n        run: |\n          rm -f local.properties\n          if [ -f \"./gradlew\" ] && [ -s \"./gradle/wrapper/gradle-wrapper.jar\" ] && [ -f \"./gradle/wrapper/gradle-wrapper.properties\" ]; then\n            sed -i 's/\\r$//' gradlew\n            chmod +x gradlew\n            ./gradlew assembleDebug --no-daemon --stacktrace\n          else\n            gradle assembleDebug --no-daemon --stacktrace\n          fi\n\n      - name: Prepare Named APK\n        run: |\n          mkdir -p ./apk-out\n          APK_FILE=$(find . -type f -path \"*/build/outputs/apk/debug/*.apk\" ! -name \"*-androidTest.apk\" ! -name \"*-unsigned.apk\" | sort | head -n 1)\n          if [ -z \"$APK_FILE\" ]; then echo \"::error::APK file not found after build\"; exit 1; fi\n          cp -f \"$APK_FILE\" \"./apk-out/AUTOAPK_NAME_PLACEHOLDER.apk\" && cp -f \"$APK_FILE\" \"./AUTOAPK_NAME_PLACEHOLDER.apk\"\n\n      - name: Upload APK Artifact\n        uses: actions/upload-artifact@v4\n        with:\n          name: app-debug-apk\n          if-no-files-found: error\n          path: ./apk-out/*.apk\n\n      - name: Publish APK to GitHub Release\n        if: success()\n        env:\n          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n        run: |\n          if [ -f \"./AUTOAPK_NAME_PLACEHOLDER.apk\" ]; then\n            if gh release view latest >/dev/null 2>&1; then\n              gh release upload latest \"./AUTOAPK_NAME_PLACEHOLDER.apk\" --clobber || true\n            else\n              gh release create latest \"./AUTOAPK_NAME_PLACEHOLDER.apk\" --title \"Latest Debug APK\" --notes \"Built automatically by AutoApkBuilder\" || true\n            fi\n          fi\n",
+        'capacitor-yes:21': "name: Android Auto Build\n\non:\n  push:\n    branches: [ \"main\" ]\n  workflow_dispatch:\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    permissions:\n      contents: write\n    steps:\n      - name: Checkout repository\n        uses: actions/checkout@v4\n\n      - name: Set up Node.js 20\n        uses: actions/setup-node@v4\n        with:\n          node-version: '20'\n\n      - name: Set up JDK 21\n        uses: actions/setup-java@v4\n        with:\n          java-version: '21'\n          distribution: 'temurin'\n\n      - name: Setup Gradle\n        uses: gradle/actions/setup-gradle@v4\n        with:\n          gradle-version: 'AUTOAPK_GRADLE_PLACEHOLDER'\n\n      - name: Accept Android SDK Licenses\n        run: |\n          SDKM=$(find \"${ANDROID_HOME:-$ANDROID_SDK_ROOT}\" -name sdkmanager -type f 2>/dev/null | head -n 1)\n          [ -n \"$SDKM\" ] && yes | \"$SDKM\" --licenses >/dev/null 2>&1 || true\n\n      - name: Install dependencies & sync Capacitor\n        run: |\n          npm install --legacy-peer-deps || npm install\n          if node -e \"const p=require('./package.json');process.exit(p.scripts&&p.scripts.build?0:1)\"; then npm run build; fi\n          npx cap sync android\n          if [ -d \"_custom_icon_res\" ] && [ -d \"android/app/src/main/res\" ]; then\n            rm -f android/app/src/main/res/mipmap*/ic_launcher* android/app/src/main/res/drawable*/ic_launcher* android/app/src/debug/res/mipmap*/ic_launcher* android/app/src/debug/res/drawable*/ic_launcher* || true\n            cp -rf _custom_icon_res/* android/app/src/main/res/\n          fi\n\n      - name: Build Android Debug APK\n        working-directory: android\n        run: |\n          rm -f local.properties\n          if [ -f \"./gradlew\" ] && [ -s \"./gradle/wrapper/gradle-wrapper.jar\" ] && [ -f \"./gradle/wrapper/gradle-wrapper.properties\" ]; then\n            sed -i 's/\\r$//' gradlew\n            chmod +x gradlew\n            ./gradlew assembleDebug --no-daemon --stacktrace\n          else\n            gradle assembleDebug --no-daemon --stacktrace\n          fi\n\n      - name: Prepare Named APK\n        run: |\n          mkdir -p ./apk-out\n          APK_FILE=$(find . -type f -path \"*/build/outputs/apk/debug/*.apk\" ! -name \"*-androidTest.apk\" ! -name \"*-unsigned.apk\" | sort | head -n 1)\n          if [ -z \"$APK_FILE\" ]; then echo \"::error::APK file not found after build\"; exit 1; fi\n          cp -f \"$APK_FILE\" \"./apk-out/AUTOAPK_NAME_PLACEHOLDER.apk\" && cp -f \"$APK_FILE\" \"./AUTOAPK_NAME_PLACEHOLDER.apk\"\n\n      - name: Upload APK Artifact\n        uses: actions/upload-artifact@v4\n        with:\n          name: app-debug-apk\n          if-no-files-found: error\n          path: ./apk-out/*.apk\n\n      - name: Publish APK to GitHub Release\n        if: success()\n        env:\n          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n        run: |\n          if [ -f \"./AUTOAPK_NAME_PLACEHOLDER.apk\" ]; then\n            if gh release view latest >/dev/null 2>&1; then\n              gh release upload latest \"./AUTOAPK_NAME_PLACEHOLDER.apk\" --clobber || true\n            else\n              gh release create latest \"./AUTOAPK_NAME_PLACEHOLDER.apk\" --title \"Latest Debug APK\" --notes \"Built automatically by AutoApkBuilder\" || true\n            fi\n          fi\n",
+        'capacitor-no:17': "name: Android Auto Build\n\non:\n  push:\n    branches: [ \"main\" ]\n  workflow_dispatch:\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    permissions:\n      contents: write\n    steps:\n      - name: Checkout repository\n        uses: actions/checkout@v4\n\n      - name: Set up Node.js 20\n        uses: actions/setup-node@v4\n        with:\n          node-version: '20'\n\n      - name: Set up JDK 17\n        uses: actions/setup-java@v4\n        with:\n          java-version: '17'\n          distribution: 'temurin'\n\n      - name: Setup Gradle\n        uses: gradle/actions/setup-gradle@v4\n        with:\n          gradle-version: 'AUTOAPK_GRADLE_PLACEHOLDER'\n\n      - name: Accept Android SDK Licenses\n        run: |\n          SDKM=$(find \"${ANDROID_HOME:-$ANDROID_SDK_ROOT}\" -name sdkmanager -type f 2>/dev/null | head -n 1)\n          [ -n \"$SDKM\" ] && yes | \"$SDKM\" --licenses >/dev/null 2>&1 || true\n\n      - name: Install dependencies & sync Capacitor\n        run: |\n          npm install --legacy-peer-deps || npm install\n          if node -e \"const p=require('./package.json');process.exit(p.scripts&&p.scripts.build?0:1)\"; then npm run build; fi\n          node -e \"const p=require('./package.json');const d={...p.dependencies,...p.devDependencies};process.exit(d['@capacitor/android']?0:1)\" || npm install --legacy-peer-deps @capacitor/android; npx cap add android && npx cap sync android\n          if [ -d \"_custom_icon_res\" ] && [ -d \"android/app/src/main/res\" ]; then\n            rm -f android/app/src/main/res/mipmap*/ic_launcher* android/app/src/main/res/drawable*/ic_launcher* android/app/src/debug/res/mipmap*/ic_launcher* android/app/src/debug/res/drawable*/ic_launcher* || true\n            cp -rf _custom_icon_res/* android/app/src/main/res/\n          fi\n\n      - name: Build Android Debug APK\n        working-directory: android\n        run: |\n          rm -f local.properties\n          if [ -f \"./gradlew\" ] && [ -s \"./gradle/wrapper/gradle-wrapper.jar\" ] && [ -f \"./gradle/wrapper/gradle-wrapper.properties\" ]; then\n            sed -i 's/\\r$//' gradlew\n            chmod +x gradlew\n            ./gradlew assembleDebug --no-daemon --stacktrace\n          else\n            gradle assembleDebug --no-daemon --stacktrace\n          fi\n\n      - name: Prepare Named APK\n        run: |\n          mkdir -p ./apk-out\n          APK_FILE=$(find . -type f -path \"*/build/outputs/apk/debug/*.apk\" ! -name \"*-androidTest.apk\" ! -name \"*-unsigned.apk\" | sort | head -n 1)\n          if [ -z \"$APK_FILE\" ]; then echo \"::error::APK file not found after build\"; exit 1; fi\n          cp -f \"$APK_FILE\" \"./apk-out/AUTOAPK_NAME_PLACEHOLDER.apk\" && cp -f \"$APK_FILE\" \"./AUTOAPK_NAME_PLACEHOLDER.apk\"\n\n      - name: Upload APK Artifact\n        uses: actions/upload-artifact@v4\n        with:\n          name: app-debug-apk\n          if-no-files-found: error\n          path: ./apk-out/*.apk\n\n      - name: Publish APK to GitHub Release\n        if: success()\n        env:\n          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n        run: |\n          if [ -f \"./AUTOAPK_NAME_PLACEHOLDER.apk\" ]; then\n            if gh release view latest >/dev/null 2>&1; then\n              gh release upload latest \"./AUTOAPK_NAME_PLACEHOLDER.apk\" --clobber || true\n            else\n              gh release create latest \"./AUTOAPK_NAME_PLACEHOLDER.apk\" --title \"Latest Debug APK\" --notes \"Built automatically by AutoApkBuilder\" || true\n            fi\n          fi\n",
+        'capacitor-no:21': "name: Android Auto Build\n\non:\n  push:\n    branches: [ \"main\" ]\n  workflow_dispatch:\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    permissions:\n      contents: write\n    steps:\n      - name: Checkout repository\n        uses: actions/checkout@v4\n\n      - name: Set up Node.js 20\n        uses: actions/setup-node@v4\n        with:\n          node-version: '20'\n\n      - name: Set up JDK 21\n        uses: actions/setup-java@v4\n        with:\n          java-version: '21'\n          distribution: 'temurin'\n\n      - name: Setup Gradle\n        uses: gradle/actions/setup-gradle@v4\n        with:\n          gradle-version: 'AUTOAPK_GRADLE_PLACEHOLDER'\n\n      - name: Accept Android SDK Licenses\n        run: |\n          SDKM=$(find \"${ANDROID_HOME:-$ANDROID_SDK_ROOT}\" -name sdkmanager -type f 2>/dev/null | head -n 1)\n          [ -n \"$SDKM\" ] && yes | \"$SDKM\" --licenses >/dev/null 2>&1 || true\n\n      - name: Install dependencies & sync Capacitor\n        run: |\n          npm install --legacy-peer-deps || npm install\n          if node -e \"const p=require('./package.json');process.exit(p.scripts&&p.scripts.build?0:1)\"; then npm run build; fi\n          node -e \"const p=require('./package.json');const d={...p.dependencies,...p.devDependencies};process.exit(d['@capacitor/android']?0:1)\" || npm install --legacy-peer-deps @capacitor/android; npx cap add android && npx cap sync android\n          if [ -d \"_custom_icon_res\" ] && [ -d \"android/app/src/main/res\" ]; then\n            rm -f android/app/src/main/res/mipmap*/ic_launcher* android/app/src/main/res/drawable*/ic_launcher* android/app/src/debug/res/mipmap*/ic_launcher* android/app/src/debug/res/drawable*/ic_launcher* || true\n            cp -rf _custom_icon_res/* android/app/src/main/res/\n          fi\n\n      - name: Build Android Debug APK\n        working-directory: android\n        run: |\n          rm -f local.properties\n          if [ -f \"./gradlew\" ] && [ -s \"./gradle/wrapper/gradle-wrapper.jar\" ] && [ -f \"./gradle/wrapper/gradle-wrapper.properties\" ]; then\n            sed -i 's/\\r$//' gradlew\n            chmod +x gradlew\n            ./gradlew assembleDebug --no-daemon --stacktrace\n          else\n            gradle assembleDebug --no-daemon --stacktrace\n          fi\n\n      - name: Prepare Named APK\n        run: |\n          mkdir -p ./apk-out\n          APK_FILE=$(find . -type f -path \"*/build/outputs/apk/debug/*.apk\" ! -name \"*-androidTest.apk\" ! -name \"*-unsigned.apk\" | sort | head -n 1)\n          if [ -z \"$APK_FILE\" ]; then echo \"::error::APK file not found after build\"; exit 1; fi\n          cp -f \"$APK_FILE\" \"./apk-out/AUTOAPK_NAME_PLACEHOLDER.apk\" && cp -f \"$APK_FILE\" \"./AUTOAPK_NAME_PLACEHOLDER.apk\"\n\n      - name: Upload APK Artifact\n        uses: actions/upload-artifact@v4\n        with:\n          name: app-debug-apk\n          if-no-files-found: error\n          path: ./apk-out/*.apk\n\n      - name: Publish APK to GitHub Release\n        if: success()\n        env:\n          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n        run: |\n          if [ -f \"./AUTOAPK_NAME_PLACEHOLDER.apk\" ]; then\n            if gh release view latest >/dev/null 2>&1; then\n              gh release upload latest \"./AUTOAPK_NAME_PLACEHOLDER.apk\" --clobber || true\n            else\n              gh release create latest \"./AUTOAPK_NAME_PLACEHOLDER.apk\" --title \"Latest Debug APK\" --notes \"Built automatically by AutoApkBuilder\" || true\n            fi\n          fi\n"
+      };
+      const key = (detectedKind === 'capacitor' || detectedKind === 'flutter')
+        ? (detectedKind + '-' + (hasAndroidDirInProject ? 'yes' : 'no') + ':' + jdk)
+        : (detectedKind + ':' + jdk);
+      const rawAsciiBase = (uploadedApkBaseName || repo).replace(/[^A-Za-z0-9._-]+/g, '-').replace(/-{2,}/g, '-').replace(/^[-._]+|[-._]+$/g, '');
+      const ciApkFile = ((rawAsciiBase && /^[A-Za-z0-9]/.test(rawAsciiBase)) ? rawAsciiBase : repo) + '.apk';
+      const finalYaml = (map[key] || "name: Android Auto Build\n\non:\n  push:\n    branches: [ \"main\" ]\n  workflow_dispatch:\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    permissions:\n      contents: write\n    steps:\n      - name: Checkout repository\n        uses: actions/checkout@v4\n\n      - name: Set up JDK 17\n        uses: actions/setup-java@v4\n        with:\n          java-version: '17'\n          distribution: 'temurin'\n\n      - name: Setup Gradle (fallback if wrapper incomplete)\n        uses: gradle/actions/setup-gradle@v4\n        with:\n          gradle-version: 'AUTOAPK_GRADLE_PLACEHOLDER'\n\n      - name: Accept Android SDK Licenses\n        run: |\n          SDKM=$(find \"${ANDROID_HOME:-$ANDROID_SDK_ROOT}\" -name sdkmanager -type f 2>/dev/null | head -n 1)\n          [ -n \"$SDKM\" ] && yes | \"$SDKM\" --licenses >/dev/null 2>&1 || true\n\n      - name: Build Debug APK\n        run: |\n          rm -f local.properties\n          if [ -f \"./gradlew\" ] && [ -s \"./gradle/wrapper/gradle-wrapper.jar\" ] && [ -f \"./gradle/wrapper/gradle-wrapper.properties\" ]; then\n            sed -i 's/\\r$//' gradlew\n            chmod +x gradlew\n            ./gradlew assembleDebug --no-daemon --stacktrace\n          else\n            echo \"Gradle wrapper incomplete or missing; using preinstalled Gradle.\"\n            gradle assembleDebug --no-daemon --stacktrace\n          fi\n\n      - name: Prepare Named APK\n        run: |\n          mkdir -p ./apk-out\n          APK_FILE=$(find . -type f \\( -path \"*/build/outputs/apk/debug/*.apk\" -o -path \"*/build/outputs/apk/*/*.apk\" -o -path \"*/build/outputs/apk/*.apk\" \\) ! -name \"*-androidTest.apk\" ! -name \"*-unsigned.apk\" | sort | head -n 1)\n          if [ -z \"$APK_FILE\" ]; then echo \"::error::APK file not found after build\"; exit 1; fi\n          cp -f \"$APK_FILE\" \"./apk-out/AUTOAPK_NAME_PLACEHOLDER.apk\" && cp -f \"$APK_FILE\" \"./AUTOAPK_NAME_PLACEHOLDER.apk\"\n\n      - name: Upload APK Artifact\n        uses: actions/upload-artifact@v4\n        with:\n          name: app-debug-apk\n          if-no-files-found: error\n          path: ./apk-out/*.apk\n\n      - name: Publish APK to GitHub Release\n        if: success()\n        env:\n          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n        run: |\n          if [ -f \"./AUTOAPK_NAME_PLACEHOLDER.apk\" ]; then\n            if gh release view latest >/dev/null 2>&1; then\n              gh release upload latest \"./AUTOAPK_NAME_PLACEHOLDER.apk\" --clobber || true\n            else\n              gh release create latest \"./AUTOAPK_NAME_PLACEHOLDER.apk\" --title \"Latest Debug APK\" --notes \"Built automatically by AutoApkBuilder\" || true\n            fi\n          fi\n")
+        .split('AUTOAPK_NAME_PLACEHOLDER.apk').join(ciApkFile)
+        .split('AUTOAPK_GRADLE_PLACEHOLDER').join(detectedGradleVersion || '8.7');
+      outZip.file('.github/workflows/android_build.yml', finalYaml);
+      const blob = await outZip.generateAsync({ type: 'blob', compression: 'DEFLATE', platform: 'UNIX' });
+      saveBlobFile(blob, repo + '_ready.zip');
+      copyCmd('all');
+    }
+
+    let lastBuild = null;
+
+    async function checkBuildStatus() {
+      const owner = (document.getElementById('ghOwner').value || '').trim();
+      const token = (document.getElementById('ghToken').value || '').trim();
+      const repo = cleanRepo();
+      localStorage.setItem('autoapk_gh_owner', owner);
+      localStorage.setItem('autoapk_gh_token', token);
+      const out = document.getElementById('buildStatusText');
+      if (!owner) { out.textContent = 'GitHub 아이디를 입력하세요.'; return; }
+      out.textContent = '조회 중...';
+      const headers = { 'Accept': 'application/vnd.github+json' };
+      if (token) headers['Authorization'] = 'Bearer ' + token;
+      try {
+        const r = await fetch('https://api.github.com/repos/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo) + '/actions/runs?per_page=1', { headers, cache: 'no-store' });
+        if (!r.ok) throw new Error('API 오류 (' + r.status + ') — 비공개 저장소라면 토큰을 입력하세요.');
+        const data = await r.json();
+        const run = (data.workflow_runs || [])[0];
+        if (!run) { out.textContent = '아직 빌드 기록이 없습니다.'; return; }
+        let artifactId = null;
+        if (run.status === 'completed' && run.conclusion === 'success') {
+          const ar = await fetch('https://api.github.com/repos/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo) + '/actions/runs/' + run.id + '/artifacts', { headers, cache: 'no-store' });
+          if (ar.ok) {
+            const ad = await ar.json();
+            const valid = (ad.artifacts || []).find(a => !a.expired);
+            if (valid) artifactId = valid.id;
+          }
+        }
+        let releaseAssetUrl = null;
+        let releaseAssetId = null;
+        try {
+          const rr = await fetch('https://api.github.com/repos/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo) + '/releases/tags/latest', { headers, cache: 'no-store' });
+          if (rr.ok) {
+            const rd = await rr.json();
+            const runMs = run.created_at ? Date.parse(run.created_at) : 0;
+            const apks = (rd.assets || []).filter(a => (a.name || '').toLowerCase().endsWith('.apk')).sort((a, b) => Date.parse(b.updated_at || '') - Date.parse(a.updated_at || ''));
+            const apkAsset = apks[0];
+            if (apkAsset) {
+              const assetMs = apkAsset.updated_at ? Date.parse(apkAsset.updated_at) : 0;
+              if (!runMs || !assetMs || assetMs >= runMs - 120000) {
+                releaseAssetId = apkAsset.id;
+                releaseAssetUrl = apkAsset.browser_download_url;
+              }
+            }
+          }
+        } catch (e) {}
+        lastBuild = { owner, repo, token, status: run.status, conclusion: run.conclusion, artifactId, releaseAssetId, releaseAssetUrl };
+        document.getElementById('apkDlBtn').disabled = !(run.status === 'completed' && run.conclusion === 'success');
+        out.textContent = '상태: ' + run.status + (run.conclusion ? ' (' + run.conclusion + ')' : '');
+      } catch (err) {
+        out.textContent = err.message || String(err);
+      }
+    }
+
+    async function fetchRetry(url, opts, tries) {
+      let err = null;
+      for (let i = 0; i < (tries || 3); i++) {
+        try {
+          const r = await fetch(url, opts);
+          if (r.ok || (r.status >= 400 && r.status < 500 && r.status !== 408 && r.status !== 429)) return r;
+          err = new Error('HTTP ' + r.status);
+        } catch (e) { err = e; }
+        if (i < (tries || 3) - 1) await new Promise(res => setTimeout(res, 1500 * (i + 1)));
+      }
+      throw err || new Error('네트워크 오류');
+    }
+
+    async function downloadBuiltApk() {
+      if (!lastBuild) return;
+      const { owner, repo, token, artifactId, releaseAssetId, releaseAssetUrl } = lastBuild;
+      const targetApk = getTargetApkFile();
+      const out = document.getElementById('buildStatusText');
+      try {
+        if (token && releaseAssetId) {
+          const res = await fetchRetry('https://api.github.com/repos/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo) + '/releases/assets/' + releaseAssetId, {
+            headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'application/octet-stream' }
+          }, 3);
+          if (res.ok) {
+            const b = await res.blob();
+            saveBlobFile(new Blob([b], { type: 'application/vnd.android.package-archive' }), targetApk);
+            out.textContent = targetApk + ' 저장 완료!';
+            return;
+          }
+        }
+        if (token && artifactId) {
+          out.textContent = '아티팩트에서 APK 추출 중...';
+          const res = await fetchRetry('https://api.github.com/repos/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo) + '/actions/artifacts/' + artifactId + '/zip', {
+            headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'application/vnd.github+json' }
+          }, 3);
+          if (!res.ok) throw new Error('아티팩트 다운로드 실패 (' + res.status + ')');
+          const buf = await res.arrayBuffer();
+          const zip = await JSZip.loadAsync(buf);
+          const apkName = Object.keys(zip.files).find(n => !zip.files[n].dir && n.toLowerCase().endsWith('.apk'));
+          if (!apkName) throw new Error('ZIP 안에 .apk가 없습니다.');
+          const u8 = await zip.files[apkName].async('uint8array');
+          saveBlobFile(new Blob([u8], { type: 'application/vnd.android.package-archive' }), targetApk);
+          out.textContent = targetApk + ' 저장 완료!';
+          return;
+        }
+        if (releaseAssetUrl) {
+          window.location.href = releaseAssetUrl;
+          return;
+        }
+        out.textContent = '비공개 저장소는 GitHub 토큰을 입력하거나 Termux 3단계 명령어로 받아주세요.';
+      } catch (err) {
+        out.textContent = err.message || String(err);
+      }
+    }
+  </script>
+</body>
+</html>
